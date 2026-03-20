@@ -60,6 +60,8 @@ graph TD
 
 在乾淨環境下（`rm -f v1/trades.json`），依序執行以下指令，驗證輸出與預期相符。
 
+### 基礎功能測試案例
+
 | # | 輸入指令 | 預期輸出 | 驗證條件 |
 |---|---|---|---|
 | 1 | `python main.py add --symbol TSLA --side buy --price 200 --qty 5` | `Added: [1] TSLA buy 5 units at $200.00` | stdout 含 "Added: [1]" 且 exit code 為 0 |
@@ -67,6 +69,31 @@ graph TD
 | 3 | `python main.py add --symbol BTC --side sell --price 60000 --qty 0.1` | `Added: [2] BTC sell 0.1 units at $60000.00` | stdout 含 "Added: [2]"，exit code 為 0 |
 | 4 | `python main.py delete --id 1` | `Deleted trade 1` | stdout 含 "Deleted trade 1"，exit code 為 0 |
 | 5 | `python main.py add --symbol ETH --side hold --price 3000 --qty 1` | `Error: Side must be 'buy' or 'sell'` | stdout 含錯誤訊息，exit code 為 2 |
+
+### 邊界與異常情況測試案例
+
+| # | 輸入指令 | 預期輸出 | 驗證條件 |
+|---|---|---|---|
+| 6 | `python main.py add --symbol AAPL --side buy --price 0 --qty 10` | `Error: Invalid numeric value` | stdout 含錯誤訊息，exit code 為 1 |
+| 7 | `python main.py add --symbol AAPL --side buy --price -150 --qty 10` | `Error: Invalid numeric value` | stdout 含錯誤訊息，exit code 為 1 |
+| 8 | `python main.py add --symbol AAPL --side buy --price 150 --qty 0` | `Error: Invalid numeric value` | stdout 含錯誤訊息，exit code 為 1 |
+| 9 | `python main.py list --symbol NONEXIST` | `No trades found.` | stdout 含 "No trades found"，exit code 為 0 |
+| 10 | `python main.py delete --id 999` | `Error: Trade ID 999 not found` | stdout 含錯誤訊息，exit code 為 1 |
+
+### 進階場景測試案例
+
+| # | 輸入指令 | 預期輸出 | 驗證條件 |
+|---|---|---|---|
+| 11 | `python main.py add --symbol ETH --side buy --price 2000.5 --qty 0.5` | `Added: [3] ETH buy 0.5 units at $2000.50` | stdout 含 "[3]"，exit code 為 0 |
+| 12 | `python main.py list --symbol ETH` | 顯示 ETH 的交易記錄 | stdout 含 "ETH"，exit code 為 0 |
+| 13 | `python main.py add --symbol BTC --side buy --price 50000 --qty 0.2` | `Added: [4] BTC buy 0.2 units at $50000.00` | stdout 含 "[4]"，exit code 為 0 |
+| 14 | `python main.py list` | 顯示所有交易（應包含3筆：TSLA, BTC×2, ETH） | stdout 含表格，共3筆交易，exit code 為 0 |
+| 15 | `python main.py add --symbol GOLD --side sell --price 1950.75 --qty 100` | `Added: [5] GOLD sell 100 units at $1950.75` | stdout 含 "[5]"，exit code 為 0 |
+
+> **備註**：
+> - symbol 自動轉為大寫儲存（如 aapl → AAPL）
+> - price 與 qty 支援浮點數，保留到小數點第 2 位顯示
+> - 空 JSON 環境首筆交易 ID 應為 1，依序遞增
 
 ## 7. 架構前瞻性說明（為 v2.0 預留的設計考量）
 
