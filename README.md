@@ -452,7 +452,143 @@ v1.0不能做：
 
 v2.0預期新指令：`python main.py stats --symbol BTC`
 
-### 4.2 v2.0預期改進方向
+### 4.2 v2.0 具體設計預案
+
+基於現有v1.0架構的預測，v2.0可能會涉及以下演化：
+
+#### 存儲層升級：JSON → SQLite
+
+v1.0的Limitation：
+- 並發不安全（無行級鎖）
+- 查詢O(n)效率
+- 無法做複雜統計
+
+v2.0設計思路：
+```python
+# v2.0新類：SQLiteStorage（替換v1.0的StorageManager）
+class SQLiteStorage:
+    def __init__(self, db_path="trades.db"):
+        self.conn = sqlite3.connect(db_path)
+        self._init_schema()
+    
+    def _init_schema(self):
+        """建立資料表與索引"""
+        cursor = self.conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                symbol TEXT NOT NULL,
+                side TEXT NOT NULL,
+                price REAL NOT NULL,
+                quantity REAL NOT NULL,
+                timestamp TEXT NOT NULL,
+                metadata TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        # 加入索引提升查詢效能
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_symbol ON trades(symbol)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_side ON trades(side)")
+        self.conn.commit()
+    
+    def load_trades(self) -> List[Dict]:
+        """載入所有交易（v1.0相容）"""
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT * FROM trades ORDER BY id")
+        # 轉換為和v1.0 JSON相同的Dict格式
+        return [dict(row) for row in cursor.fetchall()]
+    
+    def save_trades(self, trades: List[Dict]):
+        """儲存交易（改用INSERT/UPDATE而非全量覆寫）"""
+        cursor = self.conn.cursor()
+        for trade in trades:
+            cursor.execute("""
+                INSERT OR REPLACE INTO trades 
+                (id, symbol, side, price, quantity, timestamp, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (trade['id'], trade['symbol'], trade['side'], 
+                  trade['price'], trade['quantity'], 
+                  trade['timestamp'], json.dumps(trade.get('metadata', {}))))
+        self.conn.commit()
+    
+    def get_by_id(self, trade_id: int) -> Dict:
+        """依ID快速查詢（O(1)而非O(n)）"""
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT * FROM trades WHERE id = ?", (trade_id,))
+        row = cursor.fetchone()
+        return dict(row) if row else None
+```
+
+**升級步驟**：
+1. handler.py第3行改為 `self.storage = SQLiteStorage()` ← 即可！
+2. 無需改動handler.py其他代碼
+3. main.py完全無改動
+4. 數據遷移腳本會自動將v1.0的trades.json導入SQLite
+
+#### CLI 指令擴展
+
+v2.0可能新增指令：
+
+| 新指令 | 功能 | 預期實現 |
+|---|---|---|
+| `stats --symbol AAPL` | 顯示該標的的統計資訊：總投入、平均成本、交易次數 | handler.py新增`stats_trade()`方法 |
+| `export --format csv` | 導出交易記錄為CSV | handler.py新增`export_trades()`方法 |
+| `import --file data.csv` | 批量導入歷史交易 | 新建`import_handler.py` |
+| `summary` | 全局統計：總投入金額、交易對數、勝率 | handler.py新增`get_summary()`方法 |
+
+**CLI框架無需改動**（typer已支援無痛擴展）：
+```python
+# v2.0只需在main.py新增命令（不改既有命令）
+@app.command()
+def stats(symbol: Optional[str] = typer.Option(None)):
+    """顯示交易統計"""
+    result = handler.stats_trade(symbol)
+    typer.echo(result)
+
+@app.command()
+def export(format: str = typer.Option("csv")):
+    """匯出交易記錄"""
+    result = handler.export_trades(format)
+    typer.echo(result)
+```
+
+#### 性能對比
+
+| 度量 | v1.0 | v2.0 |
+|---|---|---|
+| 資料儲存 | JSON檔案 | SQLite資料庫 |
+| 查詢特定標的 | O(n) 列表遍歷 | O(log n) 索引查詢 |
+| 並發支援 | ❌ 否（無鎖） | ✅ 是（行級鎖） |
+| 資料規模上限 | ~50K筆開始卡 | ~百萬筆企業級 |
+| 統計計算 | 手動遍歷 | SQL聚合函數 |
+| 快取支援 | ❌ 無 | ✅ 可添加LRU快取 |
+
+#### 數據遷移策略（v1→v2）
+
+首次運行v2.0時自動遷移：
+```python
+# v2.0初始化邏輯
+class SQLiteStorage:
+    def __init__(self, db_path="trades.db"):
+        self.conn = sqlite3.connect(db_path)
+        if not os.path.exists(db_path):
+            self._init_schema()
+            # 自動遷移v1.0的trades.json
+            self._migrate_from_json()
+    
+    def _migrate_from_json(self):
+        """將v1.0的JSON資料遷移至SQLite"""
+        if os.path.exists("trades.json"):
+            with open("trades.json", "r") as f:
+                old_trades = json.load(f)
+            for trade in old_trades:
+                self.save_trades([trade])
+            print("✓ 自動遷移完成：trades.json → trades.db")
+```
+
+用戶無需手動操作，升級v2.0時會自動執行。
+
+### 4.3 v3.0 及未來方向
 
 如果有v3.0，我會考慮：
 

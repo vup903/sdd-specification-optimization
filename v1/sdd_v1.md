@@ -118,8 +118,8 @@ graph TD
 ### 必要套件
 ```
 typer[all]==0.9.0
-python-dateutil==2.8.2
 ```
+> **說明**：v1.0 時間戳記使用 Python 標準庫 `datetime` 模組實現，無需外部相依。
 
 ### 執行步驟
 ```bash
