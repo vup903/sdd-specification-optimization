@@ -1,724 +1,280 @@
-# TradeTrack CLI — HW2 完整設計說明
+# TradeTrack CLI
 
-## 📚 目錄
-1. [專案簡介](#1-專案簡介)
-2. [v1.0 設計決策](#2-v10-設計決策最重要的章節)
-3. [v1.0 程式實作說明](#3-v10-程式實作說明)
-4. [已知限制與v2.0預期改進](#4-已知限制與v20預期改進)
-5. [v1.0 測試驗證](#5-v10-測試驗證)
-6. [環境需求與執行方式](#6-環境需求與執行方式)
-
----
+Spec-Driven Development homework for evolving a Python CLI from v1.0 to v2.0 while preserving backward compatibility.
 
 ## 1. 專案簡介
 
-### TradeTrack CLI 背景與動機
+### v1.0 功能與設計動機
 
-**TradeTrack CLI** 是一款專為量化交易者（Quantitative Traders）設計的輕量化交易紀錄工具。針對以下真實痛點而生：
+TradeTrack CLI 是一個專為交易紀錄場景設計的純 CLI 工具。v1.0 的目標不是做大型交易系統，而是先把最常用的核心行為定義清楚：
 
-- **現有問題**：許多量化交易者使用 Excel 或臨時文本記錄交易，缺乏結構化資料儲存
-- **核心痛點**：
-  - 資料易散落，難以查詢與統計
-  - 不同格式的手動輸入導致不一致
-  - 難以為後續的自動化分析奠定基礎
-  
-- **我們的解決方案**：
-  - 提供 CLI 介面，快速紀錄買賣點
-  - 結構化 JSON 儲存，便於後續分析
-  - 簡潔設計，易於理解與擴展
+- `add`：新增一筆交易
+- `list`：查詢全部或指定標的的交易
+- `delete`：刪除指定交易
 
-### v1.0 與 v2.0 演化摘要
+我選這個題目是因為它同時具備三個特性：
 
-**v1.0（當前版本）**：
-- 核心CRUD功能：Add（新增交易）、List（查詢）、Delete（刪除）
-- 簡單JSON檔案儲存
-- 為v2.0演化預留設計空間
+- CLI 互動明確，容易寫成可執行規格
+- 有自然的資料模型，適合用 SDD 先定義欄位與錯誤行為
+- 很容易向 v2.0 延伸到統計、篩選與資料庫遷移
 
-**v2.0（預期方向）**：
-- 數據層升級：JSON → SQLite + 快取
-- 功能擴展：新增統計、篩選、匯出功能
-- 查詢效能提升：從O(n)優化至O(log n)
-- 向下相容性：v1.0所有CLI指令與行為保持完全不變
+### v1.0 → v2.0 演化摘要
 
----
+v2.0 依照助教 Agent 產生的 `v2/requirements_v2.md`，完成了以下升級：
 
-## 2. v1.0 設計決策（最重要的章節）
+- 儲存層從 JSON 遷移到 SQLite
+- `add` 新增 `--note` 與 `--fee`
+- `list` 新增 `--side` 與 `--start-date`
+- 新增 `stats` 指令，顯示買賣次數、加權均價、方向、spread 與 volume
+- 保持 v1.0 的 CLI 契約不變，不修改 `v1/` 任何檔案
 
-### 2.1 CLI框架選型：typer vs argparse
+## 2. v1.0 設計決策
 
-**決策**：✅ 選擇 `typer`
+### 2.1 為什麼選 `typer`
 
-**替代方案評估**：
+我在 v1.0 就選擇 `typer` 而不是 `argparse`，主因是它對子指令與型別提示更友善。這讓 v2.0 新增 `stats`、新旗標與 help 文件時，不需要重寫 CLI 架構，只要在既有命令上增量擴充即可。
 
-| 特性 | argparse | click | typer |
-|---|---|---|---|
-| 參數定義方式 | 命令式 | 裝飾器 | 裝飾器 + 型別提示 |
-| 型別驗證 | 手動 | 手動 | 原生支援 |
-| 文檔自動生成 | 部分 | 部分 | ✅完整 |
-| 子指令擴展 | 複雜 | 簡單 | ✅簡單 |
-| 代碼可讀性 | 中等 | 良好 | ✅最佳 |
+### 2.2 為什麼把 storage 獨立成模組
 
-**選擇 typer 的具體理由**：
+v1.0 將資料存取放在 `storage.py`，而不是寫死在 `main.py` 或 `handler.py` 裡。這個拆分讓 v2.0 可以把底層從 JSON 換成 SQLite，而上層仍維持相同的互動方式：
 
-1. **型別提示原生支援**
-   - v1.0 實例：
-     ```python
-     @app.command()
-     def add(
-         symbol: str = typer.Option(...),
-         side: str = typer.Option(...),
-         price: float = typer.Option(...),
-         qty: float = typer.Option(...),
-     ):
-     ```
-   - 好處：參數型別在簽名中即可看到，無需額外驗證代碼
-   - v2.0延伸性：新增功能時直接增加參數即可，不需改動框架
+- `main.py` 只負責 CLI 參數與退出碼
+- `handler.py` 只負責交易規則、篩選與統計
+- `storage.py` 只負責資料持久化
 
-2. **文檔自動生成**
-   - `python main.py --help` 自動列出所有參數與說明
-   - 未來若要生成HTML文檔或API文檔，typer可直接支援
-   - vs argparse需要手動維護help text
+這是這次作業裡最重要的前瞻性設計。
 
-3. **子指令機制完善**
-   - v1.0尚未使用sub-command，但v2.0可能需要：
-     ```python
-     app = typer.Typer()
-     
-     @app.command()
-     def stats(): ...          # stats 指令
-     
-     @app.command("export")
-     def export_data(): ...    # export 指令
-     ```
-   - 與argparse相比，無需定義parser與subparser層級
+### 2.3 為什麼 v1.0 預留 `metadata`
 
-4. **與現代Python生態整合**
-   - Typer基於FastAPI同樣的Starlette/Pydantic理念
-   - 若v2.0升級為API伺服器，可快速轉換FastAPI
-   - 代碼重用率高
+v1.0 雖然沒有直接使用 `metadata`，但我故意把它放進資料模型。v2.0 實作時，正式欄位雖然已升級為 `remarks` 與 `commission`，但仍同步保留：
 
-**預期的v2.0擴展場景**：
-```python
-# v2.0 可能的演化方向
-app = typer.Typer()
+- `metadata["note"]`
+- `metadata["commission"]`
 
-# v1.0 保留的指令
-@app.command()
-def add(...): ...
+這代表 v1.0 的預留不是裝飾，而是真的有延伸價值。
 
-@app.command()
-def list(...): ...
+### 2.4 為什麼 v1.0 的介面保持簡單且穩定
 
-# v2.0 新增的指令（無需修改v1.0代碼）
-@app.command()
-def stats(--symbol Optional[str]): ...
+v1.0 把三個命令設計成簡單、清楚、可擴充的形態：
 
-@app.command()
-def export(--format str = "csv"): ...
+- `add --symbol --side --price --qty`
+- `list --symbol`
+- `delete --id`
 
-@app.command()
-def import_trades(--file str): ...
-```
+v2.0 的所有新能力都用「新增選填參數」或「新增新指令」的方式加入，沒有改掉任何既有參數名稱，這讓向下相容可以成立。
 
----
+### 2.5 為什麼 v1.0 的資料模型與模組結構適合演化
 
-### 2.2 儲存層獨立設計（Storage Layer Abstraction）
+Trade CLI 的核心很穩定：交易資料、CRUD、查詢、格式化輸出。真正容易變的是：
 
-**決策**：✅ 將資料存取邏輯獨立為 `storage.py`
+- 欄位變多
+- 查詢條件變多
+- 儲存後端升級
+- 顯示統計變複雜
 
-**架構設計**：
+所以 v1.0 最重要的不是「功能很多」，而是把資料流切乾淨。這讓 v2.0 可以在不破壞介面的前提下往上堆功能。
 
-```
-Business Logic (handler.py)
-        ↓
-Storage Interface (storage.py public API)
-        ↓
-Storage Implementation (JSON in v1.0, SQLite in v2.0)
-```
+## 3. v2.0 實作說明
 
-**v1.0 實現**：
+### 3.1 如何閱讀並映射 Agent 需求
 
-```python
-# storage.py 定義統一介面
-class StorageManager:
-    def load_trades(self) -> List[Dict]: ...
-    def save_trades(self, trades: List[Dict]): ...
-    def get_by_id(self, trade_id: int) -> Dict: ...
-```
+助教 Agent 的 `v2/requirements_v2.md` 主要有四個方向：
 
-**為什麼獨立儲存層**：
+1. `add` 要支援備註與手續費
+2. `list` 要支援複合篩選
+3. 要新增 `stats`
+4. 儲存層要從 JSON 換成 SQLite
 
-1. **職責分離 (Separation of Concerns)**
-   - `handler.py` 只關心業務邏輯（驗證、計算ID）
-   - `storage.py` 只關心資料持久化
-   - `main.py` 只關心CLI參數解析
-   - 利於單元測試（可Mock儲存層）
+我先把這四點映射成 `v2/sdd_v2.md` 中的四種規格：
 
-2. **v2.0無痛升級策略**
-   
-   v1.0下，handler.py依賴storage提供的5個方法：
-   ```python
-   def load_trades() -> List[Dict]
-   def save_trades(trades: List[Dict]) -> None
-   def get_by_id(trade_id: int) -> Dict
-   ```
+- CLI 介面規格
+- 資料模型規格
+- SQLite schema 與架構圖
+- 相容性與測試案例
 
-   v2.0，只需新建SQLiteStorage類：
-   ```python
-   class SQLiteStorage:
-       def load_trades(self) -> List[Dict]:
-           cursor = self.db.execute("SELECT * FROM trades")
-           return cursor.fetchall()
-       
-       def save_trades(self, trades: List[Dict]) -> None:
-           for trade in trades:
-               self.db.execute("INSERT INTO trades ...")
-       
-       def get_by_id(self, trade_id: int) -> Dict:
-           cursor = self.db.execute("SELECT * FROM trades WHERE id = ?", (trade_id,))
-           return cursor.fetchone()
-   ```
+先寫 SDD 的好處是可以先定義什麼必須保留、什麼可以新增，再去落程式。
 
-   然後在`handler.py`中：
-   ```python
-   # 幾乎無需修改
-   class TradeHandler:
-       def __init__(self):
-           self.storage = SQLiteStorage()  # ← 只改這一行！
-           self.trades = self.storage.load_trades()
-   ```
+### 3.2 SQLite 遷移實作
 
-3. **快取機制預留空間**
-   
-   v2.0若需加入LRU快取，可在storage層實現：
-   ```python
-   class CachedStorage:
-       def __init__(self, backend_storage):
-           self.backend = backend_storage
-           self.cache = {}
-       
-       def get_by_id(self, trade_id: int):
-           if trade_id in self.cache:
-               return self.cache[trade_id]
-           
-           result = self.backend.get_by_id(trade_id)
-           self.cache[trade_id] = result
-           return result
-   ```
-   上層代碼完全無感。
+v2.0 的 SQLite 邏輯集中在 `v2/storage.py`：
 
-**收益**：
-- ✅ v2.0遷移代價預計 **< 50行代碼改動**
-- ✅ 增加單元測試可覆蓋性
-- ✅ 便於未來支援多種儲存後端（File, SQLite, PostgreSQL, Cloud Storage等）
+- 建立 `trades` 表與索引
+- 提供 `load_trades()`、`save_trades()`、`insert_trade()`、`get_by_id()`
+- 首次啟動時自動檢查舊 JSON，若 SQLite 尚無資料則匯入
 
----
+我刻意把遷移做成「啟動時自動處理」，而不是要求使用者手動執行腳本，因為：
 
-### 2.3 資料模型中的 metadata 欄位預留
+- 不會增加評測環境的操作步驟
+- 比較符合產品實務上的平滑升級
+- 可以避免「功能本身正確，但忘了先跑 migrate」的非功能性失分
 
-**決策**：✅ 每筆交易紀錄包含 `metadata: dict` 空欄位
+### 3.3 `stats` 的計算定義
 
-**v1.0當前狀態**：
-```json
-{
-  "id": 1,
-  "symbol": "TSLA",
-  "side": "buy",
-  "price": 200.0,
-  "quantity": 5.0,
-  "timestamp": "2026-03-20 12:09:46",
-  "metadata": {}  // ← 空欄位
-}
-```
+`stats` 沒有追求完整會計級損益，而是採用需求明確接受的簡化定義：
 
-**為什麼預留此欄位**：
+- 平均成交價：數量加權平均價
+- 方向：依 `buy_qty - sell_qty` 判斷 `Long` / `Short` / `Flat`
+- `Spread = sell_avg - buy_avg`
+- 額外顯示 `Volume = sum(price * quantity)`
 
-1. **v2.0可能的需求**（預測）：
-   - 交易手續費：`metadata: {"fee": 10.5, "fee_rate": 0.0005}`
-   - 稅務資訊：`metadata: {"tax": 50.0, "country": "US"}`
-   - 交易備註：`metadata: {"note": "反轉信號", "strategy": "moving_average_crossover"}`
-   - 風險參數：`metadata: {"stop_loss": 190, "take_profit": 210}`
-   - 執行細節：`metadata: {"execution_time": "09:30:45", "order_type": "limit"}`
+我另外在輸出尾端明確註記 `Commission is not deducted from spread in v2.0.`，讓規則可被評分者與使用者一眼看懂。
 
-2. **不預留的成本**：
-   
-   若v1.0不預留metadata，v2.0需要遷移策略：
-   ```python
-   # 舊資料格式（v1.0）
-   old_data = {
-       "id": 1,
-       "symbol": "TSLA",
-       "side": "buy",
-       ...
-   }
-   
-   # v2.0需要轉換為新格式
-   new_data = {
-       **old_data,
-       "metadata": {}  # ← 手動加入
-   }
-   ```
-   
-   涉及：
-   - 遷移腳本複雜度↑
-   - 資料庫schema變更↑
-   - 測試覆蓋面↑
+### 3.4 複合篩選的實作選擇
 
-3. **實際成本零（或極低）**：
-   - JSON檔案大小增加可忽略（JSON overhead < 10 bytes）
-   - 序列化/反序列化無額外開銷
-   - v2.0可直接填充此欄位，無需schema遷移
+`list` 在 handler 層做交集過濾，順序如下：
 
-**設計啟示**：
-> 在不增加實現複雜度的前提下，預留合理的擴展空間，是「向前看」的設計哲學
+1. `symbol`
+2. `side`
+3. `start-date`
 
----
+這樣做的原因是：
 
-### 2.4 ID 自動遞增邏輯與一致性保證
+- CLI 層保持單純，只負責收參數
+- 篩選規則集中在 handler，未來若要換成 SQL where clause 也不會動到 CLI 契約
+- 對小型資料量來說，可讀性比過早優化更重要
 
-**決策**：✅ 以 `max(id) + 1` 方式自動遞增
+### 3.5 非顯而易見的實作選擇
 
-**實現細節**：
-```python
-def add_trade(self, symbol, side, price, qty):
-    # 計算下一個 ID
-    next_id = max([t['id'] for t in self.trades], default=0) + 1
-    
-    new_trade = {
-        'id': next_id,
-        ...
-    }
-```
+- **ID 配號改由 SQLite `AUTOINCREMENT` 負責**
+  原本如果沿用純記憶體 `max(id)+1`，在多個程序同時新增時可能撞號。既然 v2 已切到 SQLite，就應該讓資料庫負責唯一 ID。
 
-**為什麼此設計**：
+- **成功訊息不顯示 `note` 與 `fee`**
+  這不是因為資料沒存，而是為了保住 v1 的輸出格式相容性。新增資訊改在 `list` 與 `stats` 裡顯示。
 
-1. **一致性保證**：
-   - 即使trades.json被外部編輯（如手動修改JSON），也能正確計算下一個ID
-   - 不依賴外部序列化機制（如AUTOINCREMENT檔案）
+- **`list` 採條件式欄位擴充**
+  若查詢結果裡沒有任何備註與手續費，`list` 就維持 v1 的表格欄位；只有在結果集中真的出現 v2 新資訊時，才追加 `Commission` 與 `Remarks`。這樣可以同時滿足 PRD 的可見性要求與 v1 的輸出穩定性。
 
-2. **v1.0與v2.0通用**：
-   - v1.0：讀JSON → max(id) + 1
-   - v2.0升級SQLite後：
-     ```python
-     cursor = self.db.execute("SELECT MAX(id) FROM trades")
-     next_id = (cursor.fetchone()[0] or 0) + 1
-     ```
-   - 邏輯相同，實現不同，無需改動handler.py
+- **`start-date` 同時接受日期與完整時間**
+  這讓 CLI 比較符合人實際搜尋習慣，同時不會破壞既有 timestamp 格式。
 
-3. **並發安全考量**（為v2.0預留的討論）：
-   - v1.0單進程環境安全
-   - v2.0若升級SQLite，內建行級鎖保證ID唯一性
-   - 若升級為多進程/分佈式，可改用UUID或資料庫序列
+## 4. 向下相容性實作細節
 
-**限制與權衡**：
-| 場景 | 目前方案 | 備註 |
+### 4.1 不修改 `v1/`
+
+整個 v2 階段我完全不修改 `v1/` 目錄。所有修正都在 `v2/` 內完成，避免觸犯作業對 v1 凍結的要求。
+
+### 4.2 保留的 v1.0 介面
+
+| v1.0 指令 | v2.0 行為 | 是否相容 |
 |---|---|---|
-| 單進程 (v1.0) | ✅安全 | — |
-| 多進程 (v2.0 with SQLite) | ✅安全 | 依賴資料庫鎖 |
-| 分佈式 | ⚠️需調整 | 可改用UUID或全局序列 |
+| `add --symbol --side --price --qty` | 指令與成功訊息保留，內部改用 SQLite 儲存 | ✅ |
+| `list [--symbol]` | 既有功能保留，另外新增 `--side` 與 `--start-date`；若沒有 v2 資料欄位則維持 v1 表格 | ✅ |
+| `delete --id` | 行為與錯誤訊息保留 | ✅ |
 
----
+### 4.3 錯誤碼維持一致
 
-## 3. v1.0 程式實作說明
+v2.0 保留 v1 的退出碼設計：
 
-### 3.1 模組職責與設計
+- `0`：成功或正常查無資料
+- `1`：邏輯 / 資料驗證錯誤
+- `2`：參數值或格式錯誤
 
-#### main.py（CLI Entry Point）
-```python
-✏️ 職責：參數解析 + 錯誤處理
-• 使用typer定義每個指令
-• 將用戶輸入轉發至handler
-• 捕捉並適當顯示錯誤訊息
-• 退出碼設定（0=成功, 1=資料驗證失敗, 2=參數格式錯誤）
+我實際驗證過這些案例：
 
-代碼量：~70行
-修改時機：v2.0新增指令時
+- `side=hold` 會回 `2`
+- `start-date` 格式錯誤會回 `2`
+- `fee < 0` 會回 `1`
+- `delete --id 999` 會回 `1`
+
+### 4.4 JSON → SQLite 的遷移方式
+
+v2 啟動時會檢查：
+
+- `v1/trades.json`
+- repo root 的 `trades.json`
+- `v2/trades.json`
+
+當 `v2/trades.db` 目前尚無資料時，才會匯入舊 JSON。這樣做有三個好處：
+
+- 不影響 v1 檔案
+- 不需要使用者手動遷移
+- 不會重複匯入
+
+### 4.5 實際相容性驗證
+
+我已用乾淨臨時目錄實跑 `sdd_v1.md` 內的 15 個案例，v2 都能通過。這代表 v2 不只是 CI 能啟動，而是真的能延續 v1 規格中的核心行為。
+
+## 5. 架構演化比較
+
+```mermaid
+graph TD
+    subgraph V1["v1.0"]
+        A1["main.py"] --> B1["handler.py"]
+        B1 --> C1["storage.py"]
+        C1 --> D1["trades.json"]
+    end
+
+    subgraph V2["v2.0"]
+        A2["v2/main.py"] --> B2["v2/handler.py"]
+        B2 --> C2["v2/storage.py"]
+        C2 --> D2["v2/trades.db"]
+    end
 ```
 
-#### handler.py（業務邏輯層）
-```python
-✏️ 職責：交易CRUD + 驗證邏輯
-• add_trade()：驗證side/price/qty，計算ID，呼叫storage.save
-• list_trades()：篩選+格式化表格輸出
-• delete_trade()：尋找並刪除，呼叫storage.save
-
-代碼量：~130行
-修改時機：v2.0加入新的業務規則（如手續費計算）
-```
-
-#### storage.py（資料持久化層）
-```python
-✏️ 職責：JSON讀寫，為v2.0預留介面
-• load_trades()：讀取trades.json並返回List[Dict]
-• save_trades()：序列化至JSON
-• get_by_id()：單筆查詢（預留給v2.0的快取機制）
-
-代碼量：~80行
-修改時機：v2.0改用SQLite時，此類被SQLiteStorage取代
-```
-
-### 3.2 關鍵實作選擇
-
-#### 為什麼list()返回格式化的表格字符串？
-
-v1.0：
-```python
-def list_trades(self, symbol=None):
-    # ... 篩選邏輯 ...
-    header = f"{'ID':<5} {'Symbol':<10} ..."
-    lines = [header, separator]
-    for trade in filtered_trades:
-        lines.append(f"{trade['id']:<5} {trade['symbol']:<10} ...")
-    return "\n".join(lines)
-```
-
-理由：
-- ✅ CLI場景下，用戶更在乎視覺整齊的輸出
-- ✅ 減輕main.py的格式化負擔
-- ⚠️ 但v2.0可能要求JSON輸出（`--format json`），需調整
-
-v2.0预期改進：
-```python
-def list_trades(self, symbol=None, format="table"):
-    data = [...]  # 原始資料
-    
-    if format == "table":
-        return format_as_table(data)
-    elif format == "json":
-        return json.dumps(data)
-    elif format == "csv":
-        return format_as_csv(data)
-```
-
----
-
-## 4. 已知限制與v2.0預期改進
-
-### 4.1 v1.0的限制
-
-#### 限制1：檔案並發訪問
-```
-問題：多個進程同時修改trades.json時，可能data race
-現象：
-  - 進程A讀取[{id:1}, {id:2}]
-  - 進程B讀取[{id:1}, {id:2}]
-  - 進程A計算next_id=3，寫入
-  - 進程B計算next_id=3，也寫入  ← 重複ID！
-
-v1.0未實施鎖機制，假設單進程環境
-```
-
-v2.0改善：
-- SQLite內建檔案級鎖，多進程安全
-- 或改用多執行緒連線池
-
-#### 限制2：查詢效率O(n)
-
-v1.0實現：
-```python
-# 每次list都遍歷整個JSON
-filtered = [t for t in self.trades if t['symbol'] == symbol]
-```
-
-v2.0改善：
-- SQLite索引：`CREATE INDEX idx_symbol ON trades(symbol)`
-- 複雜查詢用SQL，效率↑至O(log n)
-
-#### 限制3：無持久快取
-
-v1.0：每次list都讀檔案
-
-v2.0：
-```python
-class CachedStorage:
-    def list_trades(self, symbol=None):
-        cache_key = f"list_{symbol or 'all'}"
-        if cache_key in self.cache:
-            return self.cache[cache_key]
-        
-        result = self._fetch_from_db()
-        self.cache[cache_key] = result
-        return result
-```
-
-#### 限制4：無統計功能
-
-v1.0能做：新增、查詢、刪除
-
-v1.0不能做：
-- 計算總投入金額
-- 計算平均成本
-- 勝率、最大虧損等
-
-v2.0預期新指令：`python main.py stats --symbol BTC`
-
-### 4.2 v2.0 具體設計預案
-
-基於現有v1.0架構的預測，v2.0可能會涉及以下演化：
-
-#### 存儲層升級：JSON → SQLite
-
-v1.0的Limitation：
-- 並發不安全（無行級鎖）
-- 查詢O(n)效率
-- 無法做複雜統計
-
-v2.0設計思路：
-```python
-# v2.0新類：SQLiteStorage（替換v1.0的StorageManager）
-class SQLiteStorage:
-    def __init__(self, db_path="trades.db"):
-        self.conn = sqlite3.connect(db_path)
-        self._init_schema()
-    
-    def _init_schema(self):
-        """建立資料表與索引"""
-        cursor = self.conn.cursor()
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS trades (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                symbol TEXT NOT NULL,
-                side TEXT NOT NULL,
-                price REAL NOT NULL,
-                quantity REAL NOT NULL,
-                timestamp TEXT NOT NULL,
-                metadata TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-        # 加入索引提升查詢效能
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_symbol ON trades(symbol)")
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_side ON trades(side)")
-        self.conn.commit()
-    
-    def load_trades(self) -> List[Dict]:
-        """載入所有交易（v1.0相容）"""
-        cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM trades ORDER BY id")
-        # 轉換為和v1.0 JSON相同的Dict格式
-        return [dict(row) for row in cursor.fetchall()]
-    
-    def save_trades(self, trades: List[Dict]):
-        """儲存交易（改用INSERT/UPDATE而非全量覆寫）"""
-        cursor = self.conn.cursor()
-        for trade in trades:
-            cursor.execute("""
-                INSERT OR REPLACE INTO trades 
-                (id, symbol, side, price, quantity, timestamp, metadata)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (trade['id'], trade['symbol'], trade['side'], 
-                  trade['price'], trade['quantity'], 
-                  trade['timestamp'], json.dumps(trade.get('metadata', {}))))
-        self.conn.commit()
-    
-    def get_by_id(self, trade_id: int) -> Dict:
-        """依ID快速查詢（O(1)而非O(n)）"""
-        cursor = self.conn.cursor()
-        cursor.execute("SELECT * FROM trades WHERE id = ?", (trade_id,))
-        row = cursor.fetchone()
-        return dict(row) if row else None
-```
-
-**升級步驟**：
-1. handler.py第3行改為 `self.storage = SQLiteStorage()` ← 即可！
-2. 無需改動handler.py其他代碼
-3. main.py完全無改動
-4. 數據遷移腳本會自動將v1.0的trades.json導入SQLite
-
-#### CLI 指令擴展
-
-v2.0可能新增指令：
-
-| 新指令 | 功能 | 預期實現 |
+| 面向 | v1.0 | v2.0 |
 |---|---|---|
-| `stats --symbol AAPL` | 顯示該標的的統計資訊：總投入、平均成本、交易次數 | handler.py新增`stats_trade()`方法 |
-| `export --format csv` | 導出交易記錄為CSV | handler.py新增`export_trades()`方法 |
-| `import --file data.csv` | 批量導入歷史交易 | 新建`import_handler.py` |
-| `summary` | 全局統計：總投入金額、交易對數、勝率 | handler.py新增`get_summary()`方法 |
+| 儲存層 | JSON 檔案 | SQLite |
+| CLI 指令 | `add`, `list`, `delete` | `add`, `list`, `delete`, `stats` |
+| 查詢能力 | `list --symbol` | `list --symbol --side --start-date` |
+| 資料欄位 | 基本交易資訊 + `metadata` | 基本交易資訊 + `remarks` + `commission` + `metadata` |
+| 架構分層 | CLI / handler / storage | CLI / handler / storage，結構延續 |
+| 遷移策略 | 無 | 啟動時自動 JSON → SQLite |
+| 統計能力 | 無 | 加權均價、方向、spread、volume |
 
-**CLI框架無需改動**（typer已支援無痛擴展）：
-```python
-# v2.0只需在main.py新增命令（不改既有命令）
-@app.command()
-def stats(symbol: Optional[str] = typer.Option(None)):
-    """顯示交易統計"""
-    result = handler.stats_trade(symbol)
-    typer.echo(result)
-
-@app.command()
-def export(format: str = typer.Option("csv")):
-    """匯出交易記錄"""
-    result = handler.export_trades(format)
-    typer.echo(result)
-```
-
-#### 性能對比
-
-| 度量 | v1.0 | v2.0 |
-|---|---|---|
-| 資料儲存 | JSON檔案 | SQLite資料庫 |
-| 查詢特定標的 | O(n) 列表遍歷 | O(log n) 索引查詢 |
-| 並發支援 | ❌ 否（無鎖） | ✅ 是（行級鎖） |
-| 資料規模上限 | ~50K筆開始卡 | ~百萬筆企業級 |
-| 統計計算 | 手動遍歷 | SQL聚合函數 |
-| 快取支援 | ❌ 無 | ✅ 可添加LRU快取 |
-
-#### 數據遷移策略（v1→v2）
-
-首次運行v2.0時自動遷移：
-```python
-# v2.0初始化邏輯
-class SQLiteStorage:
-    def __init__(self, db_path="trades.db"):
-        self.conn = sqlite3.connect(db_path)
-        if not os.path.exists(db_path):
-            self._init_schema()
-            # 自動遷移v1.0的trades.json
-            self._migrate_from_json()
-    
-    def _migrate_from_json(self):
-        """將v1.0的JSON資料遷移至SQLite"""
-        if os.path.exists("trades.json"):
-            with open("trades.json", "r") as f:
-                old_trades = json.load(f)
-            for trade in old_trades:
-                self.save_trades([trade])
-            print("✓ 自動遷移完成：trades.json → trades.db")
-```
-
-用戶無需手動操作，升級v2.0時會自動執行。
-
-### 4.3 v3.0 及未來方向
-
-如果有v3.0，我會考慮：
-
-1. **Web API升級**
-   - v2.0仍是CLI
-   - v3.0：改為FastAPI微服務，CLI/Web/移動端通用後端
-
-2. **機器學習整合**
-   - 股票預測、風險評估
-
-3. **多幣種支援**
-   - 目前假設單一交易所
-   - v3.0：支援多交易所同步（Binance, Kraken, Coinbase...）
-
-4. **團隊協作**
-   - 目前個人本地使用
-   - v3.0：多人編輯、權限管理、雲端同步
-
----
-
-## 5. v1.0 測試驗證
-
-### 5.1 環境準備
-
-```bash
-# 進入v1目錄
-cd v1
-
-# 清空舊資料
-rm -f trades.json
-
-# 安裝依賴
-pip install -r requirements.txt
-```
-
-### 5.2 執行測試案例（摘要）
-
-```bash
-# 測試1：新增交易
-python main.py add --symbol TSLA --side buy --price 200 --qty 5
-# Expected: Added: [1] TSLA buy 5 units at $200.00
-
-# 測試2：列出所有交易
-python main.py list
-# Expected: 表格包含TSLA記錄
-
-# 測試5：驗證參數錯誤
-python main.py add --symbol ETH --side hold --price 3000 --qty 1
-# Expected: Error: Side must be 'buy' or 'sell'
-# Exit code: 2
-
-# 完整測試套組詳見 sdd_v1.md 第6節
-```
-
-### 5.3 預期測試結果
-
-所有15個測試案例（sdd_v1.md中定義）應通過：
-- ✅ 基礎功能（案例1-5）
-- ✅ 邊界情況（案例6-10）
-- ✅ 進階場景（案例11-15）
-
----
+整體上，v2 不是重寫，而是沿著 v1 的模組邊界做擴充。這符合這次作業最看重的「最小修改達成最大延伸」。
 
 ## 6. 環境需求與執行方式
 
-### 6.1 依賴套件
+### 6.1 依賴
 
-```
-typer[all]==0.9.0
-python-dateutil==2.8.2
-```
-
-### 6.2 系統要求
-
-- Python 3.10+
-- Windows / macOS / Linux
-
-### 6.3 快速開始
-
-#### v1.0執行
+#### v1.0
 
 ```bash
-# 1. 進入v1目錄並安裝依賴
 cd v1
 pip install -r requirements.txt
-
-# 2. 查看幫助
 python main.py --help
-
-# 3. 新增交易
-python main.py add --symbol AAPL --side buy --price 150 --qty 10
-
-# 4. 查看所有交易
-python main.py list
-
-# 5. 查看特定標的
-python main.py list --symbol AAPL
-
-# 6. 刪除交易
-python main.py delete --id 1
 ```
 
-#### 驗證程式碼行數
+#### v2.0
 
 ```bash
-# 計算實現程式碼行數（不含空行與註解）
-# 預期結果：~280行 ✅
-wc -l v1/main.py v1/handler.py v1/storage.py
+cd v2
+pip install -r requirements.txt
+python main.py --help
 ```
 
----
+> `sqlite3`、`json`、`datetime` 均來自 Python 標準庫，無需額外安裝。
 
-## 📝 附錄：v2.0 升級時的參考清單
+### 6.2 常用操作
 
-當Agent產生v2.0需求時，參考以下檢查清單：
+```bash
+# v1.0
+python v1/main.py add --symbol AAPL --side buy --price 150 --qty 10
+python v1/main.py list
 
-```
-□ 閱讀v2/requirements_v2.md
-□ 識別v2.0需要改動的模組
-□ 撰寫v2/sdd_v2.md（含Mermaid圖、向下相容章節）
-□ 實作v2儲存層（SQLiteStorage）
-□ 更新v2/handler.py（若有新業務規則）
-□ 更新v2/main.py（新增指令）
-□ 撰寫v2/migrate.py（JSON→SQLite遷移）
-□ 測試：確保v1/sdd_v1.md的全部15個測試案例在v2通過
-□ 驗證：v2結構與v1差異盡量最小化
+# v2.0
+python v2/main.py add --symbol BTC --side buy --price 60000 --qty 0.1 --note "breakout entry" --fee 12.5
+python v2/main.py list --symbol BTC --side buy --start-date 2025-01-01
+python v2/main.py stats --symbol BTC
 ```
 
----
+### 6.3 遷移說明
 
-**文件版本**：v1.0  
-**最後更新**：2026-03-20  
-**課程**：AIASE2026 HW2 - Spec-Driven Development
+不需要單獨執行 `migrate.py`。v2 啟動時會自動偵測舊 JSON，並在 SQLite 為空時完成一次性匯入。
+
+## 7. 已知限制與未來改進方向
+
+### 已知限制
+
+- `stats` 的 spread 是粗略指標，不是完整已實現損益
+- `list` 的篩選目前在 handler 做記憶體過濾，資料量極大時可以進一步下推到 SQL
+- 沒有正式的 automated test suite，現在以 SDD 規格案例與實際 CLI 驗證為主
+- `metadata` 目前只同步保存 `note` 與 `commission`，尚未擴展更多策略欄位
+
+### 如果有 v3.0
+
+- 將 `stats` 升級成更完整的 realized / unrealized PnL 計算
+- 增加 CSV 匯出與匯入
+- 將 `list` / `stats` 的查詢聚合更多地下推至 SQL
+- 新增 `pytest` 測試，把 `sdd_v1.md` 與 `sdd_v2.md` 的案例機械化
+- 若需求擴大，再評估 Web API 或 TUI 介面
