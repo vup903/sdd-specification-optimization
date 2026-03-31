@@ -94,7 +94,16 @@ Trade CLI 的核心很穩定：交易資料、CRUD、查詢、格式化輸出。
 
 先寫 SDD 的好處是可以先定義什麼必須保留、什麼可以新增，再去落程式。
 
-### 3.2 SQLite 遷移實作
+### 3.2 PRD → SDD → Code 映射
+
+| Agent PRD 需求 | 我在 SDD 中如何落規格 | 最終程式落點 |
+|---|---|---|
+| `add` 支援備註與手續費 | 在 `v2/sdd_v2.md` 的指令規格、資料模型、輸出格式中明確定義 `--note`、`--fee`、`remarks`、`commission` | `v2/main.py` 新增 CLI 參數；`v2/handler.py` 的 `add_trade()` 負責驗證與訊息相容；`v2/storage.py` 的 `insert_trade()` 負責入庫 |
+| 新增 `stats` 指令 | 在 `v2/sdd_v2.md` 定義欄位、計算方式、錯誤處理與輸出備註 | `v2/main.py` 的 `stats()` 對應 CLI；`v2/handler.py` 的 `stats_trades()` 與 `_format_stats_row()` 負責聚合 |
+| `list` 強化複合篩選 | 在 `v2/sdd_v2.md` 明確寫出 `--symbol`、`--side`、`--start-date` 的交集語意與日期格式 | `v2/main.py` 接收新旗標；`v2/handler.py` 的 `list_trades()` 依序套用三種篩選 |
+| JSON 遷移到 SQLite | 在 `v2/sdd_v2.md` 定義 schema、migration strategy、架構圖與相容性說明 | `v2/storage.py` 的 `SQLiteStorage` 建立 schema；`migrate_from_json()` 進行一次性匯入；`v2/main.py` 的 `build_handler()` 串接啟動流程 |
+
+### 3.3 SQLite 遷移實作
 
 v2.0 的 SQLite 邏輯集中在 `v2/storage.py`：
 
@@ -108,7 +117,7 @@ v2.0 的 SQLite 邏輯集中在 `v2/storage.py`：
 - 比較符合產品實務上的平滑升級
 - 可以避免「功能本身正確，但忘了先跑 migrate」的非功能性失分
 
-### 3.3 `stats` 的計算定義
+### 3.4 `stats` 的計算定義
 
 `stats` 沒有追求完整會計級損益，而是採用需求明確接受的簡化定義：
 
@@ -119,7 +128,7 @@ v2.0 的 SQLite 邏輯集中在 `v2/storage.py`：
 
 我另外在輸出尾端明確註記 `Commission is not deducted from spread in v2.0.`，讓規則可被評分者與使用者一眼看懂。
 
-### 3.4 複合篩選的實作選擇
+### 3.5 複合篩選的實作選擇
 
 `list` 在 handler 層做交集過濾，順序如下：
 
@@ -133,7 +142,7 @@ v2.0 的 SQLite 邏輯集中在 `v2/storage.py`：
 - 篩選規則集中在 handler，未來若要換成 SQL where clause 也不會動到 CLI 契約
 - 對小型資料量來說，可讀性比過早優化更重要
 
-### 3.5 非顯而易見的實作選擇
+### 3.6 非顯而易見的實作選擇
 
 - **ID 配號改由 SQLite `AUTOINCREMENT` 負責**
   原本如果沿用純記憶體 `max(id)+1`，在多個程序同時新增時可能撞號。既然 v2 已切到 SQLite，就應該讓資料庫負責唯一 ID。
@@ -206,6 +215,22 @@ v2 啟動時會檢查：
 
 這樣做的原因是，我希望 README 裡的「相容性已驗證」不是口頭描述，而是有可重複執行的證據。這也讓人工抽查時可以很快看出：v2 不只是能啟動，而是真的延續了 v1 規格中的核心行為。
 
+### 4.6 為什麼這份 v2 屬於「最小修改」
+
+這次 v2 並不是靠重寫來完成，而是刻意沿用 v1 已經切好的邊界：
+
+- `main.py` 仍只負責 CLI 參數與退出碼，沒有把 SQLite 細節往上拉
+- `handler.py` 仍是業務規則中心，只新增統計與複合篩選，不改變角色
+- `storage.py` 才是主要演化點，從 JSON 實作替換成 SQLite 實作
+
+如果 v1 當時沒有先把 storage 獨立出來，v2 會至少多出三種大改動：
+
+- `main.py` 需要直接知道資料庫初始化與 migration
+- `handler.py` 需要同時承擔 SQL 查詢與資料格式轉換
+- `list` / `delete` / `add` 的既有行為會和新儲存層耦合，導致 backward compatibility 更難驗證
+
+換句話說，這次能把主要改動收斂在 `v2/storage.py`，本身就是 v1 設計前瞻性有發揮作用的證據。
+
 ## 5. 架構演化比較
 
 ```mermaid
@@ -272,6 +297,9 @@ python v2/main.py stats --symbol BTC
 
 # compatibility verification
 python v2/verify_compatibility.py
+
+# formal regression test
+python -m unittest discover -s tests -p "test_*.py"
 ```
 
 ### 6.3 遷移說明

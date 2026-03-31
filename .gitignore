@@ -32,5 +32,8 @@ env/
 *.swo
 
 # Data files (trades.json is generated at runtime)
+trades.json
 v1/trades.json
 v2/trades.db
+v2/*.db-shm
+v2/*.db-wal
