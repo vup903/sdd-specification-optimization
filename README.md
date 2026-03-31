@@ -197,7 +197,14 @@ v2 啟動時會檢查：
 
 ### 4.5 實際相容性驗證
 
-我已用乾淨臨時目錄實跑 `sdd_v1.md` 內的 15 個案例，v2 都能通過。這代表 v2 不只是 CI 能啟動，而是真的能延續 v1 規格中的核心行為。
+我不只手動抽測，也另外補了一個機械化驗證腳本：`python v2/verify_compatibility.py`。它會：
+
+- 自動建立乾淨的暫存工作目錄
+- 複製 `v1/` 與 `v2/` 到暫存區，避免污染 repo 內既有資料
+- 重播 `sdd_v1.md` 中的 15 個相容案例
+- 再重播幾個 v2.0 關鍵案例（備註 / 手續費、複合篩選、`stats`、錯誤處理）
+
+這樣做的原因是，我希望 README 裡的「相容性已驗證」不是口頭描述，而是有可重複執行的證據。這也讓人工抽查時可以很快看出：v2 不只是能啟動，而是真的延續了 v1 規格中的核心行為。
 
 ## 5. 架構演化比較
 
@@ -262,6 +269,9 @@ python v1/main.py list
 python v2/main.py add --symbol BTC --side buy --price 60000 --qty 0.1 --note "breakout entry" --fee 12.5
 python v2/main.py list --symbol BTC --side buy --start-date 2025-01-01
 python v2/main.py stats --symbol BTC
+
+# compatibility verification
+python v2/verify_compatibility.py
 ```
 
 ### 6.3 遷移說明
@@ -274,7 +284,7 @@ python v2/main.py stats --symbol BTC
 
 - `stats` 的 spread 是粗略指標，不是完整已實現損益
 - `list` 的篩選目前在 handler 做記憶體過濾，資料量極大時可以進一步下推到 SQL
-- 沒有正式的 automated test suite，現在以 SDD 規格案例與實際 CLI 驗證為主
+- 目前已有 lightweight 的 `verify_compatibility.py` 驗證腳本，但還不是完整的 `pytest` / unit test 架構
 - `metadata` 目前只同步保存 `note` 與 `commission`，尚未擴展更多策略欄位
 
 ### 如果有 v3.0

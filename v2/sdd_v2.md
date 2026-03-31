@@ -249,14 +249,15 @@ ID    Symbol     Side   Quantity     Price        Commission   Timestamp        
 | Net Qty | 淨部位數量，`buy_qty - sell_qty` |
 | Direction | `Long`、`Short` 或 `Flat` |
 | Spread | `sell_avg - buy_avg`，若任一側缺資料則顯示 `N/A` |
+| Volume | 該標的總成交額，`sum(price * quantity)` |
 
 範例：
 
 ```text
-Symbol   Buy Count   Sell Count   Buy Avg     Sell Avg    Net Qty    Direction   Spread
-----------------------------------------------------------------------------------------
-BTC      2           1            $59000.00   $62000.00   0.20       Long        $3000.00
-ETH      1           0            $2000.50    N/A         0.50       Long        N/A
+Symbol     Buy Count  Sell Count  Buy Avg      Sell Avg     Net Qty    Direction  Spread       Volume
+------------------------------------------------------------------------------------------------------
+BTC        2          1           $59000.00    $62000.00    0.20       Long       $3000.00    $18000.00
+ETH        1          0           $2000.50     N/A          0.50       Long       N/A          $1000.25
 
 * Avg price is quantity-weighted.
 * Spread = sell_avg - buy_avg.
@@ -272,6 +273,7 @@ ETH      1           0            $2000.50    N/A         0.50       Long       
   - `Net Qty < 0`：`Short`
   - `Net Qty == 0`：`Flat`
 - `Spread` 僅作為粗略價差指標，不等同已實現損益。
+- `Volume = sum(price * quantity)`，用來表示總成交額而非損益。
 
 ## 9. 錯誤處理規格
 
@@ -295,34 +297,49 @@ ETH      1           0            $2000.50    N/A         0.50       Long       
 
 在乾淨環境下（刪除 `v2/trades.db` 後重新執行），依序驗證以下案例。
 
+> 補充說明：
+> - 以下「既有功能相容性」完整延續 `v1/sdd_v1.md` 中的 15 個案例，作為 v2.0 的主要 backward compatibility 契約。
+> - 另提供 `python v2/verify_compatibility.py` 作為機械化驗證腳本，用乾淨暫存目錄重播這些案例與新增功能案例。
+
 ### 既有功能相容性
 
 | # | 輸入指令 | 預期輸出 | 驗證條件 |
 |---|---|---|---|
 | 1 | `python v2/main.py add --symbol TSLA --side buy --price 200 --qty 5` | `Added: [1] TSLA buy 5 units at $200.00` | stdout 含 `Added: [1]`，exit code 為 0 |
 | 2 | `python v2/main.py list` | 顯示交易清單表格，包含 TSLA 買進紀錄 | stdout 含 `TSLA`，exit code 為 0 |
-| 3 | `python v2/main.py delete --id 1` | `Deleted trade 1` | stdout 含 `Deleted trade 1`，exit code 為 0 |
-| 4 | `python v2/main.py add --symbol ETH --side hold --price 3000 --qty 1` | `Error: Side must be 'buy' or 'sell'` | stdout 含錯誤訊息，exit code 為 2 |
+| 3 | `python v2/main.py add --symbol BTC --side sell --price 60000 --qty 0.1` | `Added: [2] BTC sell 0.1 units at $60000.00` | stdout 含 `Added: [2]`，exit code 為 0 |
+| 4 | `python v2/main.py delete --id 1` | `Deleted trade 1` | stdout 含 `Deleted trade 1`，exit code 為 0 |
+| 5 | `python v2/main.py add --symbol ETH --side hold --price 3000 --qty 1` | `Error: Side must be 'buy' or 'sell'` | stdout 含錯誤訊息，exit code 為 2 |
+| 6 | `python v2/main.py add --symbol AAPL --side buy --price 0 --qty 10` | `Error: Invalid numeric value` | stdout 含錯誤訊息，exit code 為 1 |
+| 7 | `python v2/main.py add --symbol AAPL --side buy --price -150 --qty 10` | `Error: Invalid numeric value` | stdout 含錯誤訊息，exit code 為 1 |
+| 8 | `python v2/main.py add --symbol AAPL --side buy --price 150 --qty 0` | `Error: Invalid numeric value` | stdout 含錯誤訊息，exit code 為 1 |
+| 9 | `python v2/main.py list --symbol NONEXIST` | `No trades found.` | stdout 含 `No trades found`，exit code 為 0 |
+| 10 | `python v2/main.py delete --id 999` | `Error: Trade ID 999 not found` | stdout 含錯誤訊息，exit code 為 1 |
+| 11 | `python v2/main.py add --symbol ETH --side buy --price 2000.5 --qty 0.5` | `Added: [3] ETH buy 0.5 units at $2000.50` | stdout 含 `[3]`，exit code 為 0 |
+| 12 | `python v2/main.py list --symbol ETH` | 顯示 ETH 的交易記錄 | stdout 含 `ETH`，exit code 為 0 |
+| 13 | `python v2/main.py add --symbol BTC --side buy --price 50000 --qty 0.2` | `Added: [4] BTC buy 0.2 units at $50000.00` | stdout 含 `[4]`，exit code 為 0 |
+| 14 | `python v2/main.py list` | 顯示所有交易（應包含 3 筆：BTC×2、ETH） | stdout 含表格與 BTC、ETH，exit code 為 0 |
+| 15 | `python v2/main.py add --symbol GOLD --side sell --price 1950.75 --qty 100` | `Added: [5] GOLD sell 100 units at $1950.75` | stdout 含 `[5]`，exit code 為 0 |
 
 ### v2.0 新增功能
 
 | # | 輸入指令 | 預期輸出 | 驗證條件 |
 |---|---|---|---|
-| 5 | `python v2/main.py add --symbol BTC --side buy --price 60000 --qty 0.1 --note "breakout entry" --fee 12.5` | `Added: [2] BTC buy 0.1 units at $60000.00` | `list` 結果可看到 `breakout entry` 與 `$12.50` |
-| 6 | `python v2/main.py add --symbol BTC --side sell --price 62000 --qty 0.1 --note "partial exit" --fee 8` | `Added: [3] BTC sell 0.1 units at $62000.00` | exit code 為 0 |
-| 7 | `python v2/main.py list --symbol BTC --side buy --start-date 2025-01-01` | 僅顯示符合條件的 BTC buy 紀錄 | 不應出現 sell 或其他標的 |
-| 8 | `python v2/main.py stats --symbol BTC` | 顯示 BTC 的 buy/sell 統計與 spread | stdout 含 `BTC`、`Buy Count`、`Sell Count` |
-| 9 | `python v2/main.py stats` | 顯示所有標的摘要 | 多個標的時依 Symbol 排序 |
+| 16 | `python v2/main.py add --symbol BTC --side buy --price 60000 --qty 0.1 --note "breakout entry" --fee 12.5` | `Added: [1] BTC buy 0.1 units at $60000.00` | `list` 結果可看到 `breakout entry` 與 `$12.50` |
+| 17 | `python v2/main.py add --symbol BTC --side sell --price 62000 --qty 0.1 --note "partial exit" --fee 8` | `Added: [2] BTC sell 0.1 units at $62000.00` | exit code 為 0 |
+| 18 | `python v2/main.py list --symbol BTC --side buy --start-date 2025-01-01` | 僅顯示符合條件的 BTC buy 紀錄 | 不應出現 `sell` 或其他標的 |
+| 19 | `python v2/main.py stats --symbol BTC` | 顯示 BTC 的 buy/sell 統計、spread 與 volume | stdout 含 `BTC`、`Buy Count`、`Sell Count`、`Volume` |
+| 20 | `python v2/main.py stats` | 顯示所有標的摘要 | 多個標的時依 Symbol 排序 |
 
 ### 邊界與錯誤案例
 
 | # | 輸入指令 | 預期輸出 | 驗證條件 |
 |---|---|---|---|
-| 10 | `python v2/main.py add --symbol AAPL --side buy --price 150 --qty 10 --fee -1` | `Error: Commission must be non-negative` | exit code 為 1 |
-| 11 | `python v2/main.py list --start-date 2025/01/01` | `Error: Invalid start date format` | exit code 為 2 |
-| 12 | `python v2/main.py list --side hold` | `Error: Side must be 'buy' or 'sell'` | exit code 為 2 |
-| 13 | `python v2/main.py stats --symbol DOGE` | `No trades found for symbol DOGE.` | exit code 為 0 |
-| 14 | `python v2/main.py delete --id 999` | `Error: Trade ID 999 not found` | exit code 為 1 |
+| 21 | `python v2/main.py add --symbol AAPL --side buy --price 150 --qty 10 --fee -1` | `Error: Commission must be non-negative` | exit code 為 1 |
+| 22 | `python v2/main.py list --start-date 2025/01/01` | `Error: Invalid start date format` | exit code 為 2 |
+| 23 | `python v2/main.py list --side hold` | `Error: Side must be 'buy' or 'sell'` | exit code 為 2 |
+| 24 | `python v2/main.py stats --symbol DOGE` | `No trades found for symbol DOGE.` | exit code 為 0 |
+| 25 | `python v2/main.py delete --id 999` | `Error: Trade ID 999 not found` | exit code 為 1 |
 
 ## 11. 實作重點與取捨
 
@@ -369,4 +386,7 @@ python v2/main.py stats --symbol BTC
 
 # 6. 刪除交易
 python v2/main.py delete --id 1
+
+# 7. 執行相容性驗證
+python v2/verify_compatibility.py
 ```
