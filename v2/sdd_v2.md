@@ -159,6 +159,7 @@ sequenceDiagram
 - handler 對 storage 的互動仍以「載入資料 / 儲存資料 / 查詢單筆 / 刪除單筆」這類方法為主。
 - CLI 層不直接接觸 SQLite 細節，避免指令邏輯與儲存實作耦合。
 - `stats` 的聚合可在 handler 層完成；storage 僅負責提供交易資料或必要查詢結果。
+- `v2/main.py` 透過 lazy `get_handler()` 延後建立 SQLite 連線，讓 `python v2/main.py --help` 不會產生資料庫副作用。
 
 ## 7. 向下相容性設計（Backward Compatibility）
 
@@ -169,6 +170,8 @@ sequenceDiagram
 | `add --symbol --side --price --qty` | 指令名稱、必要參數與成功訊息格式不變，內部改用 SQLite 儲存 | ✅ 完全相容 |
 | `list [--symbol]` | 原本的 symbol 篩選保留，另新增 `--side` 與 `--start-date`；若沒有 v2 欄位資料則維持 v1 表格欄位 | ✅ 完全相容 |
 | `delete --id` | 刪除語意與錯誤訊息保留 | ✅ 完全相容 |
+
+- 錯誤訊息維持為可直接觀察的純文字輸出，並搭配 v1 既有 exit code 規則，方便沿用原本的 CLI 測試案例。
 
 ### Breaking Changes
 
@@ -299,7 +302,7 @@ ETH      1           0            $2000.50    N/A         0.50       Long       
 | 1 | `python v2/main.py add --symbol TSLA --side buy --price 200 --qty 5` | `Added: [1] TSLA buy 5 units at $200.00` | stdout 含 `Added: [1]`，exit code 為 0 |
 | 2 | `python v2/main.py list` | 顯示交易清單表格，包含 TSLA 買進紀錄 | stdout 含 `TSLA`，exit code 為 0 |
 | 3 | `python v2/main.py delete --id 1` | `Deleted trade 1` | stdout 含 `Deleted trade 1`，exit code 為 0 |
-| 4 | `python v2/main.py add --symbol ETH --side hold --price 3000 --qty 1` | `Error: Side must be 'buy' or 'sell'` | stderr 含錯誤訊息，exit code 為 2 |
+| 4 | `python v2/main.py add --symbol ETH --side hold --price 3000 --qty 1` | `Error: Side must be 'buy' or 'sell'` | stdout 含錯誤訊息，exit code 為 2 |
 
 ### v2.0 新增功能
 
@@ -349,7 +352,7 @@ typer[all]==0.9.0
 ### 執行步驟
 ```bash
 # 1. 安裝依賴
-pip install -r v1/requirements.txt
+pip install -r v2/requirements.txt
 
 # 2. 查看幫助
 python v2/main.py --help

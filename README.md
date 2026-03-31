@@ -32,7 +32,7 @@ v2.0 依照助教 Agent 產生的 `v2/requirements_v2.md`，完成了以下升�
 
 ### 2.1 為什麼選 `typer`
 
-我在 v1.0 就選擇 `typer` 而不是 `argparse`，主因是它對子指令與型別提示更友善。這讓 v2.0 新增 `stats`、新旗標與 help 文件時，不需要重寫 CLI 架構，只要在既有命令上增量擴充即可。
+我在 v1.0 就選擇 `typer` 而不是 `argparse`，主因是它對子指令與型別提示更友善。這讓 v2.0 新增 `stats`、新旗標與 help 文件時，不需要重寫 CLI 架構，只要在既有命令上增量擴充即可。v2.0 仍沿用 `typer`，只是把 handler 初始化改成 lazy 建立，避免 `--help` 時提早建立 SQLite 檔案。
 
 ### 2.2 為什麼把 storage 獨立成模組
 
@@ -147,6 +147,9 @@ v2.0 的 SQLite 邏輯集中在 `v2/storage.py`：
 - **`start-date` 同時接受日期與完整時間**
   這讓 CLI 比較符合人實際搜尋習慣，同時不會破壞既有 timestamp 格式。
 
+- **v2 仍保留 `typer`，但把 handler 改成 lazy 初始化**
+  這樣一來，`python v2/main.py --help` 只會顯示指令說明，不會先建立資料庫；同時又保住了 v1 到 v2 的 CLI 架構連續性。
+
 ## 4. 向下相容性實作細節
 
 ### 4.1 不修改 `v1/`
@@ -168,6 +171,8 @@ v2.0 保留 v1 的退出碼設計：
 - `0`：成功或正常查無資料
 - `1`：邏輯 / 資料驗證錯誤
 - `2`：參數值或格式錯誤
+
+另外，v2 的錯誤訊息維持為可直接驗證的純文字輸出，讓 `sdd_v1.md` 裡既有的 CLI 案例可以直接沿用，不需要重寫測例邏輯。
 
 我實際驗證過這些案例：
 
@@ -214,6 +219,7 @@ graph TD
 | 面向 | v1.0 | v2.0 |
 |---|---|---|
 | 儲存層 | JSON 檔案 | SQLite |
+| CLI Library | `typer` | `typer`（保留相同 CLI 風格，僅改為 lazy 初始化） |
 | CLI 指令 | `add`, `list`, `delete` | `add`, `list`, `delete`, `stats` |
 | 查詢能力 | `list --symbol` | `list --symbol --side --start-date` |
 | 資料欄位 | 基本交易資訊 + `metadata` | 基本交易資訊 + `remarks` + `commission` + `metadata` |
@@ -243,7 +249,7 @@ pip install -r requirements.txt
 python main.py --help
 ```
 
-> `sqlite3`、`json`、`datetime` 均來自 Python 標準庫，無需額外安裝。
+> `sqlite3`、`json`、`datetime` 均來自 Python 標準庫；CLI 框架 `typer` 則透過 `v2/requirements.txt` 安裝。
 
 ### 6.2 常用操作
 
