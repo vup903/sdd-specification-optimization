@@ -1,14 +1,17 @@
 """
-TradeTrack CLI v2.0 - Main Entry Point
+TradeTrack CLI v2.0 - Main entry point.
 """
 
+import argparse
+import sys
 from pathlib import Path
 from typing import Optional
 
-import typer
-
 from handler import TradeHandler
 from storage import SQLiteStorage
+
+
+_handler: Optional[TradeHandler] = None
 
 
 def build_handler() -> TradeHandler:
@@ -25,88 +28,132 @@ def build_handler() -> TradeHandler:
     return TradeHandler(storage=storage)
 
 
-app = typer.Typer(help="TradeTrack CLI v2.0 - 交易紀錄管理工具")
-handler = build_handler()
+def get_handler() -> TradeHandler:
+    """Lazily initialize the trade handler so help stays side-effect free."""
+    global _handler
+    if _handler is None:
+        _handler = build_handler()
+    return _handler
 
 
-@app.command()
-def add(
-    symbol: str = typer.Option(..., help="交易標的（如 AAPL, BTC）"),
-    side: str = typer.Option(..., help="交易方向：buy 或 sell"),
-    price: float = typer.Option(..., help="成交價格"),
-    qty: float = typer.Option(..., help="成交數量"),
-    note: str = typer.Option("", "--note", help="交易備註（選填）"),
-    fee: float = typer.Option(0.0, "--fee", help="交易手續費（選填，非負數）"),
-):
-    """新增一筆交易紀錄。"""
-    try:
-        result = handler.add_trade(symbol, side, price, qty, note=note, fee=fee)
-        typer.echo(result)
-    except ValueError as error:
-        error_msg = str(error)
-        typer.echo(f"Error: {error_msg}", err=True)
-        if "Side must be" in error_msg:
-            raise SystemExit(2)
-        raise SystemExit(1)
-    except Exception as error:
-        typer.echo(f"Error: {str(error)}", err=True)
-        raise SystemExit(1)
+def create_parser() -> argparse.ArgumentParser:
+    """Build the argparse CLI parser for the v2 command surface."""
+    parser = argparse.ArgumentParser(
+        prog="main.py",
+        description="TradeTrack CLI v2.0 - trade record manager",
+    )
+    subparsers = parser.add_subparsers(dest="command")
 
+    add_parser = subparsers.add_parser("add", help="Add a trade record.")
+    add_parser.add_argument("--symbol", required=True, help="Trading symbol, e.g. AAPL or BTC.")
+    add_parser.add_argument("--side", required=True, help="Trade side: buy or sell.")
+    add_parser.add_argument("--price", required=True, type=float, help="Trade price.")
+    add_parser.add_argument("--qty", required=True, type=float, help="Trade quantity.")
+    add_parser.add_argument("--note", default="", help="Optional remarks.")
+    add_parser.add_argument("--fee", default=0.0, type=float, help="Optional commission amount.")
+    add_parser.set_defaults(handler=run_add)
 
-@app.command("list")
-def list_trades(
-    symbol: Optional[str] = typer.Option(None, help="按標的篩選（選填）"),
-    side: Optional[str] = typer.Option(None, help="按方向篩選（選填）"),
-    start_date: Optional[str] = typer.Option(
-        None,
+    list_parser = subparsers.add_parser("list", help="List stored trades.")
+    list_parser.add_argument("--symbol", help="Filter by symbol.")
+    list_parser.add_argument("--side", help="Filter by side.")
+    list_parser.add_argument(
         "--start-date",
-        help="起始日期，接受 YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS",
-    ),
-):
-    """列出所有交易紀錄，支援複合篩選。"""
+        dest="start_date",
+        help="Filter by YYYY-MM-DD or YYYY-MM-DD HH:MM:SS.",
+    )
+    list_parser.set_defaults(handler=run_list)
+
+    stats_parser = subparsers.add_parser("stats", help="Show trading statistics.")
+    stats_parser.add_argument("--symbol", help="Limit stats to one symbol.")
+    stats_parser.set_defaults(handler=run_stats)
+
+    delete_parser = subparsers.add_parser("delete", help="Delete a trade by ID.")
+    delete_parser.add_argument("--id", required=True, type=int, help="Trade ID.")
+    delete_parser.set_defaults(handler=run_delete)
+
+    return parser
+
+
+def run_add(args: argparse.Namespace) -> int:
+    """Handle the add command and keep the v2 exit-code contract."""
     try:
-        result = handler.list_trades(symbol=symbol, side=side, start_date=start_date)
-        typer.echo(result)
+        result = get_handler().add_trade(
+            args.symbol,
+            args.side,
+            args.price,
+            args.qty,
+            note=args.note,
+            fee=args.fee,
+        )
+        print(result)
+        return 0
     except ValueError as error:
         error_msg = str(error)
-        typer.echo(f"Error: {error_msg}", err=True)
-        if "Side must be" in error_msg or "start date format" in error_msg:
-            raise SystemExit(2)
-        raise SystemExit(1)
-    except Exception as error:
-        typer.echo(f"Error: {str(error)}", err=True)
-        raise SystemExit(1)
+        print(f"Error: {error_msg}", file=sys.stderr)
+        return 2 if "Side must be" in error_msg else 1
+    except Exception as error:  # pragma: no cover - defensive CLI boundary
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
 
 
-@app.command()
-def stats(
-    symbol: Optional[str] = typer.Option(None, help="指定標的（選填）"),
-):
-    """顯示交易統計。"""
+def run_list(args: argparse.Namespace) -> int:
+    """Handle the list command and preserve filter validation behaviour."""
     try:
-        result = handler.stats_trades(symbol=symbol)
-        typer.echo(result)
-    except Exception as error:
-        typer.echo(f"Error: {str(error)}", err=True)
-        raise SystemExit(1)
+        result = get_handler().list_trades(
+            symbol=args.symbol,
+            side=args.side,
+            start_date=args.start_date,
+        )
+        print(result)
+        return 0
+    except ValueError as error:
+        error_msg = str(error)
+        print(f"Error: {error_msg}", file=sys.stderr)
+        return 2 if (
+            "Side must be" in error_msg or "start date format" in error_msg
+        ) else 1
+    except Exception as error:  # pragma: no cover - defensive CLI boundary
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
 
 
-@app.command()
-def delete(
-    id: int = typer.Option(..., help="欲刪除的交易 ID"),
-):
-    """刪除指定 ID 的交易紀錄。"""
+def run_stats(args: argparse.Namespace) -> int:
+    """Handle the stats command."""
     try:
-        result = handler.delete_trade(id)
+        print(get_handler().stats_trades(symbol=args.symbol))
+        return 0
+    except Exception as error:  # pragma: no cover - defensive CLI boundary
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+
+
+def run_delete(args: argparse.Namespace) -> int:
+    """Handle the delete command."""
+    try:
+        result = get_handler().delete_trade(args.id)
         if result:
-            typer.echo(f"Deleted trade {id}")
-        else:
-            typer.echo(f"Error: Trade ID {id} not found", err=True)
-            raise SystemExit(1)
-    except Exception as error:
-        typer.echo(f"Error: {str(error)}", err=True)
-        raise SystemExit(1)
+            print(f"Deleted trade {args.id}")
+            return 0
+
+        print(f"Error: Trade ID {args.id} not found", file=sys.stderr)
+        return 1
+    except Exception as error:  # pragma: no cover - defensive CLI boundary
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    """Parse CLI arguments and dispatch to the selected subcommand."""
+    parser = create_parser()
+    args = parser.parse_args(argv)
+    command_handler = getattr(args, "handler", None)
+
+    if command_handler is None:
+        parser.print_help()
+        return 0
+
+    return command_handler(args)
 
 
 if __name__ == "__main__":
-    app()
+    raise SystemExit(main())
