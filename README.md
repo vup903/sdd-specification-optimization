@@ -249,7 +249,7 @@ pip install -r requirements.txt
 python main.py --help
 ```
 
-> `sqlite3`、`json`、`datetime` 均來自 Python 標準庫；CLI 框架 `typer` 則透過 `v2/requirements.txt` 安裝。
+> `sqlite3`、`json`、`datetime` 均來自 Python 標準庫；CLI 框架 `typer` 與相容版本的 `click` 則透過 `v2/requirements.txt` 安裝，以避免乾淨環境中 `typer 0.9.0` 搭配過新版 Click 時的 `--help` 相容性問題。
 
 ### 6.2 常用操作
 
